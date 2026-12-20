@@ -107,10 +107,6 @@ Run Phase 1 before Phase 2 so you can compare the baseline methods with the filt
 
 This project was completed as a group project at the Indian Institute of Information Technology Allahabad.
 
-- Banoth Goutham
-- Narim Harshith
-- Gangireddy Surendra Reddy
-
 ## Report
 
 The `report/` directory contains the compiled report and its LaTeX source. The report figures are stored in `results/figures/`.
