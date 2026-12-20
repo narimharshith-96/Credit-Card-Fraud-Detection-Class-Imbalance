@@ -103,15 +103,6 @@ Run Phase 1 before Phase 2 so you can compare the baseline methods with the filt
 
 This project was completed as a group project at the Indian Institute of Information Technology Allahabad.
 
-<<<<<<< HEAD
-## Report
-
-The `report/` directory contains the compiled report and its LaTeX source. The report figures are stored in `results/figures/`.
-
-To rebuild the report, use a LaTeX installation with the packages required by `IEEEtran`, then run `pdflatex report.tex` twice from the `report/` directory.
-
-=======
->>>>>>> 5673c61 (Remove report folder from project)
 ## References
 
 The full references are included in the report. They include the original SMOTE and ADASYN papers, the ULB dataset paper, scikit-learn, imbalanced-learn, XGBoost, and the related plausibility-filtering work.
