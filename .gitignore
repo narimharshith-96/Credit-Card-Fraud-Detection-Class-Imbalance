@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.venv/
+venv/
+.env
+
+# Dataset files (do not commit the source dataset)
+creditcard.csv
+data/creditcard.csv
+
+# Locally generated models and temporary artifacts
+*.pkl
+*.joblib
+*.model
+*.bin
+outputs/
+runs/

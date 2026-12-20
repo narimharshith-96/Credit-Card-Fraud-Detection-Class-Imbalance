@@ -1,0 +1,215 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\graphicspath{{../results/figures/}}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+\begin{document}
+
+\title{Evaluating and Improving Class-Imbalance Handling for Credit Card Fraud Detection via Plausibility-Filtered Oversampling}
+
+\author{
+\IEEEauthorblockN{Banoth Goutham}
+\IEEEauthorblockA{\textit{Dept. of Information Technology} \\
+\textit{Indian Institute of Information Technology, Allahabad}\\
+Prayagraj, India \\
+IIT2024272}
+\and
+\IEEEauthorblockN{Narim Harshith}
+\IEEEauthorblockA{\textit{Dept. of Information Technology} \\
+\textit{Indian Institute of Information Technology, Allahabad}\\
+Prayagraj, India \\
+IIT2024225}
+\and
+\IEEEauthorblockN{Gangireddy Surendra Reddy}
+\IEEEauthorblockA{\textit{Dept. of Information Technology} \\
+\textit{Indian Institute of Information Technology, Allahabad}\\
+Prayagraj, India \\
+IIT2024224}
+}
+
+\maketitle
+
+\begin{abstract}
+Credit card fraud detection is dominated not by model choice but by extreme class imbalance: in the widely used ULB Credit Card Fraud dataset, only 492 of 284,807 transactions (0.17\%) are fraudulent. In Phase 1 of this work we empirically compare three imbalance-handling strategies, no resampling (Original), SMOTE, and ADASYN, across three classifiers: Logistic Regression, Random Forest, and XGBoost. We observe a severe precision collapse for Logistic Regression under naive oversampling (precision falls from 0.829 on the Original data to 0.058 with SMOTE and 0.018 with ADASYN), while the two tree-based ensembles remain comparatively robust but show no consistent F1 improvement from resampling over the untouched data. In Phase 2 we target this specific failure mode with a small, interpretable modification, Plausibility-Filtered SMOTE/ADASYN (NF-SMOTE/NF-ADASYN), which discards synthetic minority samples whose local neighbourhood in the original (pre-resampling) data is not actually dominated by the minority class. This recovers most of the lost precision for Logistic Regression: F1 rises from 0.109 (SMOTE) to 0.550 (NF-SMOTE) and from 0.035 (ADASYN) to 0.503 (NF-ADASYN), a 5--14$\times$ improvement, while for Random Forest, NF-SMOTE achieves the best F1 (0.892) and NF-ADASYN the best AUPRC (0.882) of all nine resampling/classifier combinations we tested, at the cost of discarding 19\% (NF-SMOTE) to 69\% (NF-ADASYN) of the originally-generated synthetic points as implausible.
+\end{abstract}
+
+\begin{IEEEkeywords}
+credit card fraud detection, class imbalance, SMOTE, ADASYN, oversampling, plausibility filtering
+\end{IEEEkeywords}
+
+\section{Introduction and Related Work}
+
+Fraud detection on transactional data is, at its core, an extreme class-imbalance problem rather than a purely algorithmic one. A classifier trained naively on the ULB Credit Card Fraud dataset~\cite{dalpozzolo2015} can exceed 99\% accuracy while missing almost every fraudulent transaction, simply by predicting the majority class. This motivates the two standard oversampling techniques we study: SMOTE~\cite{chawla2002smote}, which generates synthetic minority samples by interpolating between a minority point and its nearest minority neighbours, and ADASYN~\cite{he2008adasyn}, which adaptively generates more synthetic samples near minority points that are harder to classify.
+
+Varmedja et al.~\cite{varmedja2019} is a widely cited baseline for this exact problem: it applies SMOTE together with several classifiers (Logistic Regression, Random Forest, Naive Bayes, and a multilayer perceptron) on the ULB dataset and reports strong results after balancing. We also reproduced the comparison from a widely used practitioner reference for this dataset, the Kaggle notebook ``Credit Fraud $\vert\vert$ Dealing with Imbalanced Datasets''~\cite{bachmann2019kaggle}, which compares Random Under-Sampling against SMOTE using Logistic Regression and reports ROC-AUC scores of 0.9474 for under-sampling and 0.9879 for SMOTE (Fig.~\ref{fig:janio}), confirming that oversampling can out-perform under-sampling on this dataset under a ROC-AUC lens.
+
+However, ROC-AUC is known to be an optimistic metric under extreme imbalance, since it is driven mainly by the (easy) majority class. Our Phase 1 experiments instead report Precision, Recall, F1, ROC-AUC, and AUPRC specifically for the fraud class, and reveal that oversampling's apparent benefit does not hold uniformly, most strikingly, Logistic Regression's precision collapses under both SMOTE and ADASYN (Section~\ref{sec:results}). This failure mode, synthetic minority points landing in regions that are actually dominated by the majority class, is the motivation for the plausibility-filtering idea we build on in Phase 2, which is inspired by, but substantially simpler than, the Conservative Plausibility-Filtered SMOTE approach of Becerra-Suarez et al.~\cite{becerrasuarez2026}, who filter synthetic points using a learned plausibility model rather than the direct $k$-nearest-neighbour purity check we use here.
+
+\section{Methodology}
+
+\subsection{Pipeline Overview}
+Fig.~\ref{fig:methodology} summarises the overall pipeline. The ULB dataset is split once (stratified, 80/20) into training and test sets; the \texttt{Time} and \texttt{Amount} columns are standardised using statistics fit on the training set only (the \texttt{V1}--\texttt{V28} columns are already PCA-transformed in the released dataset). The same training/test split and the same classifiers are used throughout Phase 1 and Phase 2 so that differences in outcome are attributable only to the resampling technique.
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.48\textwidth]{methodology_diagram.png}}
+\caption{Overall methodology: a single train/test split and preprocessing step feeds three resampling branches (Original, SMOTE/ADASYN, and the Phase 2 Plausibility-Filtered variants), each trained with the same three classifiers and evaluated identically.}
+\label{fig:methodology}
+\end{figure}
+
+\subsection{Phase 1 — Comparison}
+Three versions of the training data are prepared: (i) \textbf{Original}, the untouched imbalanced training data; (ii) \textbf{SMOTE}-balanced training data; and (iii) \textbf{ADASYN}-balanced training data. Each version is used to train Logistic Regression, Random Forest, and XGBoost with fixed hyperparameters (Section~\ref{sec:expsettings}), and all nine resulting models are evaluated on the same untouched test set.
+
+\subsection{Phase 2 — Plausibility-Filtered Oversampling}
+\label{sec:phase2method}
+Phase 1 (Section~\ref{sec:results}) shows that standard SMOTE/ADASYN can severely hurt precision for at least one classifier family. We hypothesise this happens because some synthetic minority points are generated in regions of feature space that are, in the original data, actually dominated by the majority class, i.e., implausible synthetic frauds that sit on top of genuine legitimate transactions. A classifier trained on such points is pushed to label that region as fraud far too liberally.
+
+We address this with \textbf{Plausibility-Filtered SMOTE / ADASYN} (NF-SMOTE / NF-ADASYN): after generating synthetic points with the base technique, we discard any synthetic point whose $k=5$ nearest neighbours, measured in the \emph{original}, pre-resampling training data, are not majority-minority ($\geq 60\%$ minority-class neighbours). Concretely, for a synthetic point $x_s$, let $\mathcal{N}_k(x_s)$ be its $k$ nearest neighbours in the original training set and $\text{purity}(x_s) = \frac{1}{k}\sum_{x_i \in \mathcal{N}_k(x_s)} \mathbb{1}[y_i = \text{minority}]$. The point is kept only if $\text{purity}(x_s) \geq 0.6$. All original rows are always retained; only synthetic rows are subject to filtering. This is a small, interpretable modification to the existing technique rather than a new resampling algorithm, and is implemented as a thin wrapper (\texttt{PlausibilityFilteredSampler}) around the standard \texttt{imbalanced-learn} SMOTE/ADASYN implementations, so it can be dropped into the same training pipeline used in Phase 1.
+
+\section{Experimental Settings}
+\label{sec:expsettings}
+
+\textbf{Dataset.} ULB Credit Card Fraud Detection dataset~\cite{dalpozzolo2015}: 284,807 transactions over 48 hours, of which 492 (0.172\%) are fraudulent, with 28 PCA-transformed features (\texttt{V1}--\texttt{V28}) plus \texttt{Time} and \texttt{Amount}.
+
+\textbf{Split.} Stratified 80/20 train/test split (random\_state = 42), preserving the fraud ratio in both subsets.
+
+\textbf{Classifiers.} Logistic Regression (\texttt{max\_iter}=1000), Random Forest (\texttt{n\_estimators}=200), and XGBoost~\cite{chen2016xgboost} (\texttt{n\_estimators}=200, \texttt{eval\_metric}=\texttt{logloss}), all with \texttt{random\_state}=42 and otherwise default hyperparameters, implemented with scikit-learn~\cite{pedregosa2011sklearn}.
+
+\textbf{Resampling.} SMOTE and ADASYN from \texttt{imbalanced-learn}~\cite{lemaitre2017imblearn} (Phase 1); our \texttt{PlausibilityFilteredSampler} wrapping the same SMOTE/ADASYN objects with $k=5$, purity threshold 0.6 (Phase 2).
+
+\textbf{Metrics.} Precision, Recall, F1-score, ROC-AUC, and AUPRC (average precision), all computed for the fraud (minority) class on the held-out test set. Plain accuracy is not reported as a comparison metric since it is uninformative at this level of imbalance (a trivial majority-class classifier already scores $>99\%$).
+
+\textbf{Mandatory training curve.} For every XGBoost run, we log the binary log-loss on both the training fold and the held-out test set at every boosting round (epoch), giving the training-loss-vs-epochs curves required for this report (Fig.~\ref{fig:xgbcurves}).
+
+\section{Results and Ablation Studies}
+\label{sec:results}
+
+\subsection{Phase 1 — Original vs. SMOTE vs. ADASYN}
+
+Table~\ref{tab:phase1} reports all nine (resampling $\times$ classifier) combinations. Random Forest on the Original data achieves the best overall F1 (0.880); SMOTE gives Random Forest a marginally higher AUPRC (0.875 vs. 0.873) but a lower F1 (0.850), so no resampling technique uniformly dominates the Original data for the tree-based models in our runs.
+
+\begin{table}[htbp]
+\caption{Phase 1 results: fraud-class metrics on the held-out test set.}
+\label{tab:phase1}
+\begin{center}
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+\textbf{Resampl.} & \textbf{Classifier} & \textbf{P} & \textbf{R} & \textbf{F1} & \textbf{AUPRC} & \textbf{ROC} \\
+\midrule
+Original & LogReg & 0.829 & 0.643 & 0.724 & 0.743 & 0.956 \\
+Original & RF     & 0.942 & 0.827 & \textbf{0.880} & 0.873 & 0.962 \\
+Original & XGB    & 0.886 & 0.796 & 0.839 & 0.797 & 0.929 \\
+\midrule
+SMOTE    & LogReg & \textcolor{red}{0.058} & 0.918 & 0.109 & 0.725 & 0.970 \\
+SMOTE    & RF     & 0.863 & 0.837 & 0.850 & \textbf{0.875} & 0.975 \\
+SMOTE    & XGB    & 0.802 & 0.867 & 0.833 & 0.873 & 0.978 \\
+\midrule
+ADASYN   & LogReg & \textcolor{red}{0.018} & 0.918 & 0.035 & 0.730 & 0.973 \\
+ADASYN   & RF     & 0.839 & 0.796 & 0.817 & 0.867 & 0.966 \\
+ADASYN   & XGB    & 0.812 & 0.837 & 0.824 & 0.868 & \textbf{0.981} \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.48\textwidth]{phase1_f1_auprc_real.png}}
+\caption{Phase 1: F1-score and AUPRC for the fraud class, grouped by classifier and resampling technique (actual run output).}
+\label{fig:phase1barplot}
+\end{figure}
+
+\subsection{Ablation: the Logistic Regression precision collapse}
+
+The most striking result in Table~\ref{tab:phase1} is highlighted in red: Logistic Regression's precision drops from 0.829 (Original) to 0.058 (SMOTE) and 0.018 (ADASYN), even though recall rises to $\sim$0.92 in both cases. Fig.~\ref{fig:precisioncollapse} isolates this effect across all three classifiers: Random Forest and XGBoost lose only a modest amount of precision under oversampling, while Logistic Regression's precision is devastated. We attribute this to Logistic Regression's linear decision boundary being far more sensitive than the tree ensembles to synthetic points that are generated inside majority-dominated regions of feature space; a single linear boundary shifts globally to accommodate such points, whereas tree ensembles can partition around them locally. This observation directly motivates the Phase 2 modification.
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.46\textwidth]{phase1_precision_collapse.png}}
+\caption{Precision for the fraud class by classifier and resampling technique (derived from Table~\ref{tab:phase1}), isolating the Logistic Regression precision collapse under SMOTE/ADASYN.}
+\label{fig:precisioncollapse}
+\end{figure}
+
+\subsection{Mandatory training-loss curve}
+
+Fig.~\ref{fig:xgbcurves} shows the actual XGBoost training/validation log-loss curves across boosting rounds for all three Phase 1 resampling conditions; all three converge within approximately 25--50 rounds, with the SMOTE and ADASYN variants starting from a higher initial loss (consistent with their larger, synthetically-balanced training sets) before converging to a similarly low loss.
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.5\textwidth]{xgb_training_curves_phase1_real.png}}
+\caption{XGBoost training/validation log-loss vs.\ boosting round (epoch) for Original, SMOTE, and ADASYN training data (actual run output).}
+\label{fig:xgbcurves}
+\end{figure}
+
+\subsection{Existing popular model comparison}
+Fig.~\ref{fig:janio} shows the ROC-AUC scores we obtained reproducing the widely-used Kaggle baseline~\cite{bachmann2019kaggle} (Random Under-Sampling vs. SMOTE with Logistic Regression). Taken together with Table~\ref{tab:phase1}, this illustrates why ROC-AUC alone is an insufficient metric for this task: SMOTE scores higher than under-sampling on ROC-AUC (0.988 vs. 0.947), consistent with our own SMOTE ROC-AUC of 0.970 for Logistic Regression, yet our precision/F1 results show that the same SMOTE-resampled Logistic Regression model is, in practice, far too trigger-happy to be useful without further correction.
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.32\textwidth]{janio_baseline_scores_real.png}}
+\caption{ROC-AUC reproduced from the existing popular baseline notebook~\cite{bachmann2019kaggle}: Random Under-Sampling vs. SMOTE (Logistic Regression).}
+\label{fig:janio}
+\end{figure}
+
+\subsection{Phase 2 — Plausibility-Filtered SMOTE/ADASYN}
+
+Table~\ref{tab:phase2} reports the actual results of applying NF-SMOTE and NF-ADASYN (Section~\ref{sec:phase2method}) with $k=5$ and purity threshold 0.6. The filter discarded 42,961 of 227,057 synthetic points generated by SMOTE (19\%) and 156,515 of 227,042 synthetic points generated by ADASYN (69\%); ADASYN's much higher discard rate is consistent with its design, since it deliberately places more synthetic points near harder, boundary-region minority samples, which are exactly the points most likely to fail the neighbourhood-purity check.
+
+\begin{table}[htbp]
+\caption{Phase 2 results: fraud-class metrics on the held-out test set.}
+\label{tab:phase2}
+\begin{center}
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+\textbf{Resampl.} & \textbf{Classifier} & \textbf{P} & \textbf{R} & \textbf{F1} & \textbf{AUPRC} & \textbf{ROC} \\
+\midrule
+NF-SMOTE  & LogReg & 0.403 & 0.867 & 0.550 & 0.706 & 0.962 \\
+NF-SMOTE  & RF     & 0.943 & 0.847 & \textbf{0.892} & 0.876 & 0.957 \\
+NF-SMOTE  & XGB    & 0.802 & 0.867 & 0.833 & 0.873 & 0.967 \\
+\midrule
+NF-ADASYN & LogReg & 0.354 & 0.867 & 0.503 & 0.693 & 0.963 \\
+NF-ADASYN & RF     & 0.931 & 0.827 & 0.876 & \textbf{0.882} & 0.957 \\
+NF-ADASYN & XGB    & 0.794 & 0.867 & 0.829 & 0.879 & 0.969 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+The Logistic Regression precision collapse is substantially, though not completely, reversed: precision rises from 0.058 (SMOTE) to 0.403 (NF-SMOTE), and from 0.018 (ADASYN) to 0.354 (NF-ADASYN), while recall stays high (0.867 for both, versus 0.918 before filtering and 0.643 on the Original data). The net effect is an F1 improvement of roughly $5\times$ (SMOTE $\to$ NF-SMOTE: 0.109 $\to$ 0.550) to $14\times$ (ADASYN $\to$ NF-ADASYN: 0.035 $\to$ 0.503). For the tree-based ensembles, the modification is a smaller but still positive and consistent gain: NF-SMOTE gives Random Forest the best F1 (0.892) of all fifteen resampling/classifier combinations evaluated across both phases, and NF-ADASYN gives Random Forest the best AUPRC (0.882) of all combinations. XGBoost is essentially unaffected by the SMOTE variant (F1 0.833 in both cases) and sees a small AUPRC gain from the ADASYN variant (0.868 $\to$ 0.879). Fig.~\ref{fig:phase2barplot} shows all five resampling conditions side by side across Precision, F1, and AUPRC, and Fig.~\ref{fig:phase2curves} shows the corresponding XGBoost training curves.
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.5\textwidth]{phase1_vs_phase2_barplot_real.png}}
+\caption{Precision, F1-score, and AUPRC for the fraud class across all five resampling conditions (Original, SMOTE, ADASYN, NF-SMOTE, NF-ADASYN), grouped by classifier (actual run output).}
+\label{fig:phase2barplot}
+\end{figure}
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.48\textwidth]{xgb_training_curves_phase2_real.png}}
+\caption{XGBoost training/validation log-loss vs.\ boosting round for NF-SMOTE and NF-ADASYN training data (actual run output).}
+\label{fig:phase2curves}
+\end{figure}
+
+\section{Conclusion}
+
+Our Phase 1 comparison shows that the benefit of standard oversampling for credit card fraud detection is highly classifier-dependent: it is actively harmful to Logistic Regression's precision (an over 90\% relative drop) while being roughly neutral-to-mildly-positive for Random Forest and XGBoost, and no technique uniformly dominates the untouched Original data on F1 in our Phase 1 runs. This nuance is invisible under ROC-AUC alone, which is why we report Precision, Recall, F1, and AUPRC throughout.
+
+Phase 2 shows that a small, interpretable modification, filtering out synthetic points whose real-data neighbourhood is majority-dominated, meaningfully addresses this specific failure mode without redesigning SMOTE/ADASYN outright. For Logistic Regression, NF-SMOTE/NF-ADASYN recover 5--14$\times$ the F1 of plain SMOTE/ADASYN by trading a modest amount of recall (0.918 $\to$ 0.867) for a large precision gain (0.058 $\to$ 0.403, 0.018 $\to$ 0.354), though precision remains below the Original data's 0.829, indicating the filter helps substantially but does not fully eliminate the noisy-synthetic-point problem. For the tree-based ensembles, the same modification is a smaller but genuinely positive and consistent effect: NF-SMOTE and NF-ADASYN achieve the best F1 (0.892) and best AUPRC (0.882) respectively across all fifteen resampling/classifier combinations tested in this study, at the cost of discarding a substantial fraction of the generated synthetic points (19\% for SMOTE, 69\% for ADASYN) as implausible. Overall, Plausibility-Filtered oversampling is a worthwhile, low-cost addition to the standard pipeline for this dataset, particularly when a linear model is in use.
+
+\section*{Author Contributions}
+\textbf{Banoth Goutham} led dataset preprocessing and the Original-data baseline experiments, and supported the Phase 2 implementation. \textbf{Narim Harshith} implemented the SMOTE/ADASYN pipelines and associated classifier training, and led the Phase 2 \texttt{PlausibilityFilteredSampler} implementation. \textbf{Gangireddy Surendra Reddy} led experiment design, evaluation, and this report. All authors reviewed and approved the final results.
+
+\begin{thebibliography}{00}
+\bibitem{dalpozzolo2015} A. Dal Pozzolo, O. Caelen, R. A. Johnson, and G. Bontempi, ``Calibrating probability with undersampling for unbalanced classification,'' in \textit{2015 IEEE Symposium Series on Computational Intelligence}, 2015, pp. 159--166.
+\bibitem{chawla2002smote} N. V. Chawla, K. W. Bowyer, L. O. Hall, and W. P. Kegelmeyer, ``SMOTE: Synthetic minority over-sampling technique,'' \textit{Journal of Artificial Intelligence Research}, vol. 16, pp. 321--357, 2002.
+\bibitem{he2008adasyn} H. He, Y. Bai, E. A. Garcia, and S. Li, ``ADASYN: Adaptive synthetic sampling approach for imbalanced learning,'' in \textit{2008 IEEE International Joint Conference on Neural Networks}, 2008, pp. 1322--1328.
+\bibitem{varmedja2019} D. Varmedja, M. Karanovic, S. Sladojevic, M. Arsenovic, and A. Anderla, ``Credit card fraud detection - machine learning methods,'' in \textit{2019 18th International Symposium INFOTEH-JAHORINA (INFOTEH)}, IEEE, 2019.
+\bibitem{becerrasuarez2026} F. L. Becerra-Suarez, P. P. Arones-Perez, F. F. Zamora-Del-Aguila, and M. G. Forero, ``Conservative plausibility-filtered SMOTE for credit card fraud detection under extreme class imbalance,'' \textit{Frontiers in Artificial Intelligence}, 2026.
+\bibitem{chen2016xgboost} T. Chen and C. Guestrin, ``XGBoost: A scalable tree boosting system,'' in \textit{Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining}, 2016, pp. 785--794.
+\bibitem{pedregosa2011sklearn} F. Pedregosa et al., ``Scikit-learn: Machine learning in Python,'' \textit{Journal of Machine Learning Research}, vol. 12, pp. 2825--2830, 2011.
+\bibitem{lemaitre2017imblearn} G. Lemaitre, F. Nogueira, and C. K. Aridas, ``Imbalanced-learn: A Python toolbox to tackle the curse of imbalanced datasets in machine learning,'' \textit{Journal of Machine Learning Research}, vol. 18, no. 17, pp. 1--5, 2017.
+\bibitem{bachmann2019kaggle} J. M. Bachmann, ``Credit Fraud $\vert\vert$ Dealing with Imbalanced Datasets,'' Kaggle Notebook. [Online]. Available: https://www.kaggle.com/code/janiobachmann/credit-fraud-dealing-with-imbalanced-datasets
+\end{thebibliography}
+
+\end{document}
